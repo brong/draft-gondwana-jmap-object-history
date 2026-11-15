@@ -29,6 +29,7 @@ informative:
     JMAP-MAIL: RFC8621
     JMAP-CONTACTS: RFC9610
     JMAP-BLOBEXT: I-D.ietf-jmap-blobext
+    JMAP-CONDITIONAL: I-D.ietf-jmap-conditional
     JMAP-FILENODE: I-D.ietf-jmap-filenode
     JMAP-QUOTAS: RFC9425
     JMAP-SIEVE: RFC9661
@@ -260,8 +261,8 @@ in the `list` array includes an additional property:
       either by a subsequent update or by destruction.  If null,
       this is the current live version of the object.  For
       destroyed objects, every version has a non-null `replaced`
-      value — the final version's `replaced` is the time of
-      destruction.  The `replaced` values of different versions
+      value — the `replaced` of the version that was current when
+      the object was destroyed is the time of destruction.  The `replaced` values of different versions
       of the same object MUST be distinct, so that `historyBefore`
       and `historyAfter` partition the history without ambiguity;
       a server that records two versions with the same timestamp
@@ -313,6 +314,14 @@ server-computed properties.  The server MAY also prune old versions
 in any order, so there can be gaps in the version history available
 to the client.  Clients MUST NOT assume that the version history is
 complete or contiguous.
+
+The final version of a destroyed object is the most recent version
+of it that the server retains.  This is normally the version that
+was current when the object was destroyed.  If the server has
+discarded that version and retains an older one, the older one is
+the final version wherever this document refers to it, and its
+`replaced` value, which is then earlier than the time of
+destruction, is used as the time the object was destroyed.
 
 The values of server-computed properties (for example, the counts
 on a Mailbox) in a historical version are also server dependent.
@@ -531,10 +540,16 @@ When `onlyDestroyed` is true:
 * Arguments that apply only to current objects, such as
   `collapseThreads` for Email, are ignored.
 
-* Foo/queryChanges works as for any other query.  An object leaves
-  the results when it is restored or discarded, and enters them
-  when it is destroyed.  A server that cannot track these changes
-  MAY return a "cannotCalculateChanges" error.
+* Foo/queryChanges ({{JMAP-CORE}}, Section 5.6) also accepts the
+  `onlyDestroyed`, `destroyedAfter`, and `destroyedBefore`
+  arguments when this capability is included in the request's
+  `using` array.  The client MUST pass the same values that it
+  passed to Foo/query, as it does for `filter` and `sort`, and the
+  server rejects them with "invalidArguments" in the same cases as
+  Foo/query does.  An object leaves the results when it is restored
+  or discarded, and enters them when it is destroyed.  A server
+  that cannot track these changes MAY return a
+  "cannotCalculateChanges" error.
 
 The ids returned can then be passed to Foo/get with
 `includeDestroyed` set, usually with a backreference.
@@ -650,6 +665,12 @@ a modification time, it can change it on a restore, and returns the
 new values in `restored`.  If the server cannot restore the object
 without a change that is not allowed, it MUST reject the restore.
 
+If the server has discarded the version that was current when the
+object was destroyed, the final version is an older one
+({{the-objecthistory-property}}), and the restore takes its values.
+If these no longer make a valid object, the server rejects the
+restore with "invalidProperties", as for any other restore.
+
 The history of the restored object continues from that of the
 destroyed object, so the destroyed versions become previous versions
 of the restored object.  To restore a version other than the final
@@ -679,6 +700,29 @@ for an update or create of this type.
 
 The server MUST NOT reuse the id of a destroyed object for which it
 retains any history, other than by restoring that object.
+
+A restore is a change that the Foo/set requests, as a create, update,
+or destroy is.  Each entry in `restore` counts as one object towards
+the "maxObjectsInSet" limit ({{JMAP-CORE}}, Section 2): the limit, and
+the "requestTooLarge" error ({{JMAP-CORE}}, Section 5.3), apply to the
+total number of objects that the call creates, updates, destroys, and
+restores.
+
+When the "atomic" argument of {{JMAP-CONDITIONAL}} is
+true, the restores are part of the single unit: no restore takes
+effect unless every change in the method does, and a restore that
+fails causes an "atomicFailure" error, which MAY carry a
+`notRestored` map.  The order of processing given above then
+determines only how references to a restored object are resolved.
+The server checks a constraint, such as the uniqueness of a name,
+against the state that results from all of the changes, so a restore
+can depend on an update or destroy in the same call, for example one
+that frees the name that the restored object takes.
+
+The server evaluates an "ifUnchangedBy" precondition
+({{JMAP-CONDITIONAL}}) against the state at the start of the method,
+before any restore.  A destroyed object that the method restores is
+therefore an object that does not exist.
 
 Foo/changes ({{JMAP-CORE}}, Section 5.2) reports a restored object
 by comparing `sinceState` with the new state, exactly as if the object
@@ -1016,6 +1060,17 @@ The source of this document exists on github at: https://github.com/brong/draft-
   the new state, as if the object had never been destroyed; it can
   now be reported as destroyed, or not at all.
 * Thanks to John Coffey for review.
+* Restores count towards "maxObjectsInSet", which limits the total
+  number of objects a call creates, updates, destroys, and restores.
+* Foo/queryChanges takes `onlyDestroyed`, `destroyedAfter`, and
+  `destroyedBefore`, with the values passed to Foo/query.
+* If the server has discarded the version that was current when an
+  object was destroyed, the most recent version it retains is the
+  final version.
+* A restore is part of an atomic Foo/set {{JMAP-CONDITIONAL}}: a
+  failed restore causes "atomicFailure", which may carry
+  `notRestored`, and "ifUnchangedBy" is evaluated before any restore.
+  Thanks to Mark Atwood for raising this.
 
 **draft-ietf-jmap-object-history-03**
 
